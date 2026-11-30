@@ -891,8 +891,9 @@ struct TextMergeResult {
 };
 
 /**
- * 三路文本合并（diff3）：两侧编辑块不重叠则全部保留；重叠取远端并回填冲突段。
- * 返回 false 表示无法三方合并（文本过长或重叠超过一处），调用方按整段冲突处理。
+ * 三路文本合并（diff3）：两侧编辑块不重叠则全部保留；同起点重叠取远端并回填冲突段。
+ * 返回 false 表示无法三方合并（文本过长、多处重叠、错位重叠或冲突跳越后出现陈旧编辑块），
+ * 调用方按整段冲突处理。
  */
 bool MergeText3(const std::string& base, const std::string& local, const std::string& remote,
                 TextMergeResult* out) {
@@ -920,6 +921,11 @@ bool MergeText3(const std::string& base, const std::string& local, const std::st
   while (bpos < n || li < localEdits.size() || ri < remoteEdits.size()) {
     const size_t lNext = li < localEdits.size() ? localEdits[li].baseStart : n;
     const size_t rNext = ri < remoteEdits.size() ? remoteEdits[ri].baseStart : n;
+    // 陈旧守卫：待处理编辑块起点落在 bpos 之前说明重叠区被跳越（同起点冲突取 max(baseEnd)
+    // 可能越过后续编辑块），继续消费会丢 base 公共段甚至越界读，一律交上层整段判冲突
+    if (lNext < bpos || rNext < bpos) {
+      return false;
+    }
     const size_t next = lNext < rNext ? lNext : rNext;
     if (next > bpos) {
       out->merged.append(SliceChars(base, baseOff, bpos, next));
@@ -952,14 +958,35 @@ bool MergeText3(const std::string& base, const std::string& local, const std::st
       continue;
     }
     if (lHas) {
-      const TextEdit le = localEdits[li++];
-      out->merged.append(SliceChars(local, localOff, le.sideStart, le.sideEnd));
-      bpos = le.baseEnd;
+      const TextEdit& le = localEdits[li];
+      // 错位重叠：与对侧待处理编辑块区间相交（起点不同）时不能单侧消费，
+      // 否则 bpos 跳越对侧编辑块起点，base 公共段被静默丢弃；交上层整段判冲突
+      if (ri < remoteEdits.size()) {
+        const TextEdit& re = remoteEdits[ri];
+        if (le.baseStart < re.baseEnd && re.baseStart < le.baseEnd) {
+          return false;
+        }
+      }
+      const TextEdit leCopy = localEdits[li++];
+      out->merged.append(SliceChars(local, localOff, leCopy.sideStart, leCopy.sideEnd));
+      bpos = leCopy.baseEnd;
       continue;
     }
-    const TextEdit re = remoteEdits[ri++];
-    out->merged.append(SliceChars(remote, remoteOff, re.sideStart, re.sideEnd));
-    bpos = re.baseEnd;
+    // 兜底分支仅在 rHas 成立时到达（next <= bpos 且无陈旧块 ⇒ 必有编辑块起点 == bpos）；
+    // 显式边界守卫防御未来改动破坏该不变量时越界读
+    if (ri >= remoteEdits.size()) {
+      return false;
+    }
+    const TextEdit& re = remoteEdits[ri];
+    if (li < localEdits.size()) {
+      const TextEdit& le = localEdits[li];
+      if (le.baseStart < re.baseEnd && re.baseStart < le.baseEnd) {
+        return false;
+      }
+    }
+    const TextEdit reCopy = remoteEdits[ri++];
+    out->merged.append(SliceChars(remote, remoteOff, reCopy.sideStart, reCopy.sideEnd));
+    bpos = reCopy.baseEnd;
   }
 
   out->conflict = conflicts > 0;
