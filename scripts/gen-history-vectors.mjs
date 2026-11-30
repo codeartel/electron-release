@@ -266,6 +266,59 @@ runMergeEditor('mergeEditor/both-same', MState(MNode('a', 'base')), MState(MNode
 runMergeEditor('mergeEditor/text-non-overlap', MState(MNode('a', 'hello world')), MState(MNode('a', 'HELLO world')), MState(MNode('a', 'hello WORLD')));
 runMergeEditor('mergeEditor/text-overlap', MState(MNode('a', 'hello world')), MState(MNode('a', 'goodbye world')), MState(MNode('a', 'hello earth')));
 runMergeEditor('mergeEditor/text-insert-same-point', MState(MNode('a', 'ab')), MState(MNode('a', 'aXb')), MState(MNode('a', 'aYb')));
+// 错位重叠（两侧编辑块区间相交但起点不同）：必须整段判冲突，不得静默丢 base 公共段
+runMergeEditor(
+  'mergeEditor/text-misaligned-overlap',
+  MState(MNode('a', 'ABCDE')),
+  MState(MNode('a', 'AXYDE')),
+  MState(MNode('a', 'ABZWE')),
+  (out) => {
+    if (out.ok !== true || out.auto !== 0 || out.conflicts?.length !== 1 ||
+        out.conflicts[0].action !== 'diff' || out.conflicts[0].local !== 'AXYDE' ||
+        out.conflicts[0].remote !== 'ABZWE' || out.data?.children?.[0]?.children?.[0] !== 'ABZWE') {
+      throw new Error(`错位重叠必须整段判冲突且两侧全文进描述符：${JSON.stringify(out).slice(0, 240)}`);
+    }
+  }
+);
+// 错位重叠反向（remote 编辑先被消费）：同样判冲突，不得重复内容或越界读
+runMergeEditor(
+  'mergeEditor/text-misaligned-overlap-reversed',
+  MState(MNode('a', '0123456789')),
+  MState(MNode('a', '01aa456789')),
+  MState(MNode('a', '0bb3456789')),
+  (out) => {
+    if (out.ok !== true || out.auto !== 0 || out.conflicts?.length !== 1 ||
+        out.conflicts[0].action !== 'diff' || out.data?.children?.[0]?.children?.[0] !== '0bb3456789') {
+      throw new Error(`反向错位重叠必须整段判冲突：${JSON.stringify(out).slice(0, 240)}`);
+    }
+  }
+);
+// 碎片合并放大：local 两处相距 3 字符的小改被合并成大块后与 remote 中间改错位相交，仍须判冲突
+runMergeEditor(
+  'mergeEditor/text-misaligned-overlap-coalesced',
+  MState(MNode('a', '0123456789')),
+  MState(MNode('a', '01a345b789')),
+  MState(MNode('a', '0123c56789')),
+  (out) => {
+    if (out.ok !== true || out.auto !== 0 || out.conflicts?.length !== 1 ||
+        out.conflicts[0].action !== 'diff' || out.data?.children?.[0]?.children?.[0] !== '0123c56789') {
+      throw new Error(`碎片合并后的错位重叠必须整段判冲突：${JSON.stringify(out).slice(0, 240)}`);
+    }
+  }
+);
+// 对照：两侧改动相距足够远（不相交）仍须自动合并，防止冲突判定过度保守
+runMergeEditor(
+  'mergeEditor/text-distant-edits-auto',
+  MState(MNode('a', '0123456789abcdef')),
+  MState(MNode('a', '01X3456789abcdef')),
+  MState(MNode('a', '0123456789abcYef')),
+  (out) => {
+    if (out.ok !== true || out.auto !== 1 || out.conflicts?.length !== 0 ||
+        out.data?.children?.[0]?.children?.[0] !== '01X3456789abcYef') {
+      throw new Error(`不相交的双侧改动必须自动合并：${JSON.stringify(out).slice(0, 240)}`);
+    }
+  }
+);
 runMergeEditor('mergeEditor/local-delete-remote-edit', MState(MNode('a', 'base')), MState(), MState(MNode('a', 'remote')));
 runMergeEditor('mergeEditor/local-edit-remote-delete', MState(MNode('a', 'base')), MState(MNode('a', 'local')), MState());
 runMergeEditor('mergeEditor/both-delete', MState(MNode('a', 'base'), MNode('b', 'keep')), MState(MNode('b', 'keep')), MState(MNode('b', 'keep')));
