@@ -33,7 +33,17 @@
           "cflags": [ "-fvisibility=hidden" ],
           "xcode_settings": {
             "OTHER_CFLAGS": [ "-fvisibility=hidden" ]
-          }
+          },
+          # zstd/yyjson 公开头文件给 API 函数挂了 visibility("default")，会顶掉上面的 hidden，
+          # 把 200+ 个 ZSTD_* / yyjson_* 符号导出到动态符号表。Linux ELF 解析调用先查全局
+          # 范围（宿主主程序排在 addon 前面），宿主内置的同名实现会抢占——Node 24.24 内置
+          # zstd 1.6.0 后，addon.version() 返回的成了宿主的 1.6.0 而不是静态编入的 1.5.7；
+          # 跨版本混调内部 API 还有结构体布局不一致的风险。置空可见性宏让符号按 hidden 收拢
+          "defines": [
+            "ZSTDLIB_VISIBLE=",
+            "ZSTDERRORLIB_VISIBLE=",
+            "yyjson_api="
+          ]
         } ],
         # Linux：Node 的 common.gypi 默认给 cflags_cc 注入 -fno-exceptions，
         # 而 kernel 用 std::runtime_error 上报 diff 深度/分配失败，必须显式打开异常
